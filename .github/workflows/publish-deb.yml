@@ -33,7 +33,13 @@ jobs:
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           PKG=syspulse
-          VER=$(awk -F'"' '/const Version=/ {print $2}' main.go)
+          VER=$(grep 'const Version' main.go | grep -o '[0-9]\.[0-9]\.[0-9]')
+          echo "Extracted version: '${VER}'"
+          if [ -z "$VER" ]; then
+            echo "ERROR: Could not extract version"
+            cat main.go
+            exit 1
+          fi
           echo "Building package ${PKG} version ${VER}"
           echo "pkg_ver=${VER}" >> $GITHUB_OUTPUT
           ROOT=build/${PKG}_${VER}
@@ -47,7 +53,6 @@ jobs:
 
       - name: Upload .deb to Nexus (APT deploy)
         run: |
-          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           set -euo pipefail
           DEB=$(basename "${{ steps.pack.outputs.deb_path }}")
           URL="http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/${DEB}"
@@ -61,24 +66,25 @@ jobs:
       - name: Verify install via apt in Ubuntu container
         run: |
           set -euo pipefail
-          echo "Installing syspulse from Nexus inside a clean ubuntu:22.04..."
-          docker run --rm ubuntu:22.04 bash -c '
+          echo "Installing syspulse from Nexus inside clean ubuntu:22.04 (amd64)..."
+          docker run --rm --platform linux/amd64 ubuntu:22.04 bash -c "
             set -euo pipefail
             apt-get update -y
             apt-get install -y --no-install-recommends ca-certificates curl || true
-            echo "deb [trusted=yes] http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/ ${{ env.APT_DIST }} ${{ env.APT_COMPONENT }}" > /etc/apt/sources.list.d/syspulse.list
+            echo 'deb [trusted=yes] http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/ ${{ env.APT_DIST }} ${{ env.APT_COMPONENT }}' > /etc/apt/sources.list.d/syspulse.list
             apt-get update
             apt-get install -y syspulse
-            echo "---- package info ----"
-            dpkg -s syspulse | grep -E "^(Package|Version|Architecture)"
-            echo "---- run app ----"
+            echo '---- package info ----'
+            dpkg -s syspulse | grep -E '^(Package|Version|Architecture)'
+            echo '---- run app ----'
             syspulse --version
             syspulse
-          '
+          "
           echo "Verification passed: syspulse installed from Nexus and runs correctly."
 
       - name: Save .deb as artifact
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: syspulse-deb
